@@ -22,6 +22,14 @@ Then double-click `Start EEG Reviewer.cmd` in the folder.
 
 The app can read EDF/EDF+, BDF, FIF, Micromed VWR, and supported XLTEK text exports. Proprietary recordings may need to be exported to a supported format first.
 
+## Reviewing missed events
+
+In **EEG review**, choose **Spike-wave (SW)** or **Possible seizure**, then click **Drag on EEG to mark** and drag across the event in the scrolling trace. For SW, the channel is taken from the trace row by default; the channel menu lets you choose a channel or mark all channels. Manual marks are highlighted in teal and are kept when analysis is rerun.
+
+The EEG review page also shows how many accepted manual SW marks do not overlap an automatic candidate on that channel. This helps compare visual review with the detector; it is not a validated sensitivity estimate.
+
+In **Electrodes & setup**, choose Conservative, Balanced, or Sensitive SW candidate detection, save the settings, and rerun analysis. More sensitive cutoffs find smaller peaks but add more false candidates. The detector uses 1ג€“40 Hz filtered sharp-peak amplitude thresholds; it does not classify spike-wave morphology, so visually reviewed manual marks remain useful.
+
 ## Optional Windows app build
 
 To build a standalone app and add it to the Start menu, run these commands in the same PowerShell window:
@@ -37,3 +45,4 @@ The optional seizure-screening model is not included in this repository. Event f
 ## Repository hygiene
 
 Recordings, model weights, virtual environments, build output, caches, workspaces, and reports are excluded by `.gitignore`. Check the staged files before every public commit.
+
