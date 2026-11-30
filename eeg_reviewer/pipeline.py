@@ -8,6 +8,7 @@ import pandas as pd
 
 from .recordings import Recording, normalize_events
 from .storage import Store
+from .detector_settings import detector_config
 
 
 def finite_spans(valid, sfreq, offset=0.0):
@@ -16,11 +17,27 @@ def finite_spans(valid, sfreq, offset=0.0):
             for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1))]
 
 
+def keep_manual_events(detected, previous, kind):
+    """Carry user labels forward when a new analysis run replaces candidates."""
+    if previous is None or previous[kind].empty:
+        return detected
+    manual = previous[kind]
+    if "origin" not in manual:
+        return detected
+    manual = manual.loc[manual["origin"] == "manual", detected.columns]
+    if manual.empty:
+        return detected
+    return pd.concat([detected, manual], ignore_index=True).sort_values(
+        ["start_sec", "end_sec"]).reset_index(drop=True)
+
+
 def run_analysis(store, study, progress=lambda *args: None, run_seizures=True):
     study.validate()
     import mne
     import yasa
     from scripts.swi_analysis import detect_spike_wave_candidates
+    detector = detector_config(study.metadata.get("spike_detector", {}).get("preset", "conservative"))
+    previous_reviews = store.load_frames(study) if study.active_run else None
     recording = Recording(study)
     try:
         progress(3, "Preparing sleep-staging channels")
@@ -73,7 +90,10 @@ def run_analysis(store, study, progress=lambda *args: None, run_seizures=True):
                 x = int(round((span["start_sec"] - a) * study.sfreq))
                 y = int(round((span["end_sec"] - a) * study.sfreq))
                 raw = mne.io.RawArray(data[:, x:y] * 1e-6, mne.create_info(study.picks, study.sfreq, "eeg"), verbose="ERROR")
-                events = detect_spike_wave_candidates(raw, picks=study.picks)
+                events = detect_spike_wave_candidates(
+                    raw, picks=study.picks,
+                    threshold_z=detector["threshold_z"],
+                    min_abs_uv=detector["min_abs_uv"])
                 events[["start_sec", "end_sec", "peak_sec"]] += span["start_sec"]
                 events = events[(events.peak_sec >= start) & (events.peak_sec < end)]
                 events["start_sec"] = events.start_sec.clip(lower=span["start_sec"])
@@ -82,11 +102,13 @@ def run_analysis(store, study, progress=lambda *args: None, run_seizures=True):
                 coverage.append({"start_sec": max(start, span["start_sec"]), "end_sec": min(end, span["end_sec"])})
             progress(28 + int(45 * end / study.duration), f"Spike detection: {end / 60:.1f} / {study.duration / 60:.1f} min")
         spikes = normalize_events(pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(), "spike")
+        spikes = keep_manual_events(spikes, previous_reviews, "spikes")
         from .seizures import screen
         progress(75, "Checking seizure-screening model")
         seizures, status = screen(store, study, recording, progress) if run_seizures else (normalize_events(pd.DataFrame(), "seizure"), {"seizure_status": "not_run", "seizure_message": "Seizure screening was not requested."})
+        seizures = keep_manual_events(seizures, previous_reviews, "seizures")
         versions = {name: importlib.metadata.version(name) for name in ["mne", "yasa", "numpy", "scipy", "pandas"]}
-        analysis = {"coverage": merge_intervals(coverage), "source": "Desktop analysis", "detector": {"threshold_z": 6.0, "min_abs_uv": 75.0, "chunk_sec": chunk_sec},
+        analysis = {"coverage": merge_intervals(coverage), "source": "Desktop analysis", "detector": {**detector, "chunk_sec": chunk_sec},
                     "versions": versions, "missing_data_spans": merge_intervals(missing), **status}
         progress(98, "Saving completed analysis")
         store.commit_analysis(study, hypno, spikes, seizures, analysis)
@@ -107,3 +129,4 @@ def merge_intervals(spans):
         else:
             result.append({"start_sec": a, "end_sec": b})
     return result
+
