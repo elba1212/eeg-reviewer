@@ -21,6 +21,7 @@ from .scoring import summarize
 from .storage import Store, write_json
 from .display_filters import DisplayFilters, display_window
 from .hypnospectrogram import hypnogram_points, spectrogram_key, load_spectrogram
+from .detector_settings import DETECTOR_PRESETS, detector_config, preset_for_thresholds
 
 Qt = QtCore.Qt
 
@@ -176,6 +177,82 @@ class IntervalDialog(QtWidgets.QDialog):
         self.accept()
 
 
+class SelectablePlotWidget(pg.PlotWidget):
+    """PlotWidget that can capture a horizontal drag as a time interval."""
+    rangeSelected = QtCore.Signal(float, float, float)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.selection_enabled = False
+        self._selection_start = None
+        self._selection_item = None
+
+    def set_selection_enabled(self, enabled):
+        self.selection_enabled = bool(enabled)
+        self.viewport().setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
+        if not enabled:
+            self.cancel_selection_preview()
+
+    def cancel_selection_preview(self):
+        if self._selection_item is not None:
+            self.removeItem(self._selection_item)
+            self._selection_item = None
+        self._selection_start = None
+
+    def clear(self):
+        self.cancel_selection_preview()
+        self.plotItem.clear()
+
+    def _view_point(self, position, clamp=False):
+        scene_point = self.mapToScene(position)
+        view_box = self.getPlotItem().vb
+        bounds = view_box.sceneBoundingRect()
+        if not bounds.contains(scene_point):
+            if not clamp:
+                return None
+            scene_point = QtCore.QPointF(
+                min(max(scene_point.x(), bounds.left()), bounds.right()),
+                min(max(scene_point.y(), bounds.top()), bounds.bottom()))
+        point = view_box.mapSceneToView(scene_point)
+        return float(point.x()), float(point.y())
+
+    def mousePressEvent(self, event):
+        if self.selection_enabled and event.button() == Qt.MouseButton.LeftButton:
+            point = self._view_point(event.position().toPoint())
+            if point is not None:
+                self._selection_start = point
+                self._selection_item = pg.LinearRegionItem(
+                    [point[0], point[0]], movable=False,
+                    brush=(22, 135, 125, 75), pen=pg.mkPen("#16877d", width=1))
+                self.addItem(self._selection_item)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.selection_enabled and self._selection_start is not None:
+            point = self._view_point(event.position().toPoint(), clamp=True)
+            if point is not None and self._selection_item is not None:
+                self._selection_item.setRegion(sorted([self._selection_start[0], point[0]]))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if (self.selection_enabled and self._selection_start is not None
+                and event.button() == Qt.MouseButton.LeftButton):
+            start_x, start_y = self._selection_start
+            point = self._view_point(event.position().toPoint(), clamp=True)
+            self.cancel_selection_preview()
+            if point is not None:
+                start, end = sorted([start_x, point[0]])
+                if end - start >= .05:
+                    self.rangeSelected.emit(start, end, (start_y + point[1]) / 2)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, workspace):
         super().__init__()
@@ -186,6 +263,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process = None
         self.models = {}
         self.position = 0.0
+        self.display_channels = []
         self.display_filters = DisplayFilters()
         self.spec_executor = None
         self.spec_future = None
@@ -198,7 +276,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.hypno_display_study = None
         self.spectrogram_menu_study = None
         self.stdout_buffer = ""
-        self.setWindowTitle("EEG Reviewer — Sleep & Epileptic Activity")
+        self.setWindowTitle("EEG Reviewer ג€” Sleep & Epileptic Activity")
         self.resize(1440,940)
         self.setMinimumSize(1050,720)
         pg.setConfigOptions(background="w", foreground="#294259", antialias=True)
@@ -232,7 +310,7 @@ class MainWindow(QtWidgets.QMainWindow):
         rail.addLayout(library_actions)
         self.restore_button = button("Restore removed dataset...", self.restore_dataset)
         rail.addWidget(self.restore_button)
-        self.workspace_button = button("Change workspace…", self.change_workspace)
+        self.workspace_button = button("Change workspaceג€¦", self.change_workspace)
         rail.addWidget(self.workspace_button)
         rail.addWidget(button("Import existing project analyses",lambda: self.start_job("discover")))
         privacy = QtWidgets.QLabel("LOCAL WORKSPACE\nRecordings and reports stay\non this computer.")
@@ -253,7 +331,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.subtitle = QtWidgets.QLabel("Import a hospital EEG or open a prepared study.")
         self.subtitle.setWordWrap(True)
         main.addWidget(self.subtitle)
-        self.notice = QtWidgets.QLabel("PRELIMINARY PERSONAL REVIEW · Automatic stages and event flags require expert review.")
+        self.notice = QtWidgets.QLabel("PRELIMINARY PERSONAL REVIEW ֲ· Automatic stages and event flags require expert review.")
         self.notice.setObjectName("notice")
         self.notice.setWordWrap(True)
         main.addWidget(self.notice)
@@ -297,7 +375,7 @@ class MainWindow(QtWidgets.QMainWindow):
             frame.setObjectName("card")
             column = QtWidgets.QVBoxLayout(frame)
             column.addWidget(QtWidgets.QLabel(text))
-            value = QtWidgets.QLabel("—")
+            value = QtWidgets.QLabel("ג€”")
             value.setObjectName("metric")
             column.addWidget(value)
             self.cards[key] = value
@@ -349,7 +427,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.spec_colorbar.hide()
         self.hypno_plot.scene().sigMouseClicked.connect(lambda event: self.plot_clicked(event,self.hypno_plot))
         layout.addWidget(self.hypno_plot,2)
-        self.swi_plot = pg.PlotWidget(title="N2/N3 SWI estimate · 30-minute intervals")
+        self.swi_plot = pg.PlotWidget(title="N2/N3 SWI estimate ֲ· 30-minute intervals")
         self.swi_plot.setYRange(0,100)
         self.swi_plot.setLabel("left","SWI","%")
         self.swi_plot.setLabel("bottom","Minutes from recording start")
@@ -593,13 +671,36 @@ class MainWindow(QtWidgets.QMainWindow):
         self.filter_message.setWordWrap(True)
         grid.addWidget(self.filter_message,2,0,1,7)
         layout.addWidget(filters)
-        self.eeg_plot = pg.PlotWidget()
+        self.eeg_plot = SelectablePlotWidget()
+        self.eeg_plot.rangeSelected.connect(self.mark_selected_window)
         self.eeg_plot.setLabel("bottom","Seconds from recording start")
         self.eeg_plot.showGrid(x=True,y=False,alpha=.15)
         layout.addWidget(self.eeg_plot,2)
         self.eeg_hint = QtWidgets.QLabel("Spike candidates: amber | possible seizures: red | excluded intervals: gray")
         self.eeg_hint.setWordWrap(True)
         layout.addWidget(self.eeg_hint)
+        self.manual_feedback_label = QtWidgets.QLabel("No manually accepted SW marks yet.")
+        self.manual_feedback_label.setWordWrap(True)
+        self.manual_feedback_label.setToolTip("A match means a saved automatic SW candidate overlaps the manual time interval on the same channel.")
+        layout.addWidget(self.manual_feedback_label)
+        mark_actions = QtWidgets.QHBoxLayout()
+        self.mark_kind = QtWidgets.QComboBox()
+        self.mark_kind.addItem("Spike-wave (SW)", "spikes")
+        self.mark_kind.addItem("Possible seizure", "seizures")
+        self.mark_channel = QtWidgets.QComboBox()
+        self.mark_channel.addItem("Auto from trace row", "")
+        self.mark_channel.addItem("All channels", "All")
+        self.select_mark_button = QtWidgets.QPushButton("Drag on EEG to mark")
+        self.select_mark_button.setCheckable(True)
+        self.select_mark_button.toggled.connect(self.toggle_mark_selection)
+        self.mark_kind.currentIndexChanged.connect(self.update_mark_controls)
+        mark_actions.addWidget(QtWidgets.QLabel("Manual mark:"))
+        mark_actions.addWidget(self.mark_kind)
+        mark_actions.addWidget(QtWidgets.QLabel("SW channel:"))
+        mark_actions.addWidget(self.mark_channel)
+        mark_actions.addWidget(self.select_mark_button)
+        mark_actions.addStretch()
+        layout.addLayout(mark_actions)
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(button("Add spike interval",lambda: self.add_event("spikes")))
         actions.addWidget(button("Mark possible seizure",lambda: self.add_event("seizures")))
@@ -656,6 +757,20 @@ class MainWindow(QtWidgets.QMainWindow):
         hint = QtWidgets.QLabel("Verify electrode labels and reference before analysis. Original channel names stay unchanged. Check Detection for SWI channels; seizure screening checks its own required montage.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        detector_settings = QtWidgets.QFormLayout()
+        self.spike_sensitivity = QtWidgets.QComboBox()
+        for key, preset in DETECTOR_PRESETS.items():
+            self.spike_sensitivity.addItem(preset["label"], key)
+        self.spike_sensitivity.setToolTip(
+            "Lower cutoffs can find more lower-amplitude events, but also add false candidates. "
+            "This is a peak detector, not a spike-wave morphology classifier.")
+        detector_settings.addRow("SW candidate sensitivity", self.spike_sensitivity)
+        detector_help = QtWidgets.QLabel(
+            "The detector looks for sharp peaks after 1ג€“40 Hz filtering. It can miss broad or lower-amplitude "
+            "spike-wave discharges; Sensitive mode will flag more events and artifacts. Save, then rerun analysis.")
+        detector_help.setWordWrap(True)
+        detector_settings.addRow(detector_help)
+        layout.addLayout(detector_settings)
         layout.addWidget(button("Load channel names from original study...", self.load_channel_mapping))
         self.mapping_status = QtWidgets.QLabel()
         self.mapping_status.setWordWrap(True)
@@ -727,10 +842,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def build_report(self):
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
-        layout.addWidget(QtWidgets.QLabel("Review notes — saved automatically and included in the draft report"))
+        layout.addWidget(QtWidgets.QLabel("Review notes ג€” saved automatically and included in the draft report"))
         self.notes = QtWidgets.QPlainTextEdit()
         self.notes.setMaximumHeight(125)
-        self.notes.setPlaceholderText("Add observations, questions for the neurologist, or contextual information…")
+        self.notes.setPlaceholderText("Add observations, questions for the neurologist, or contextual informationג€¦")
         self.notes.textChanged.connect(lambda: self.notes_timer.start(500) if hasattr(self,"notes_timer") else None)
         layout.addWidget(self.notes)
         layout.addWidget(button("Refresh draft preview", self.preview_report))
@@ -746,7 +861,7 @@ class MainWindow(QtWidgets.QMainWindow):
         for study in self.store.list_studies():
             item = QtWidgets.QListWidgetItem(study.name)
             item.setData(Qt.ItemDataRole.UserRole, study.id)
-            item.setToolTip(f"{study.first_timestamp or 'Acquisition date unknown'}\n{clock(study.duration)} · {len(study.channels)} channels")
+            item.setToolTip(f"{study.first_timestamp or 'Acquisition date unknown'}\n{clock(study.duration)} ֲ· {len(study.channels)} channels")
             self.library.addItem(item)
             if study.id == selected_id:
                 selected_item = item
@@ -792,6 +907,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def clear_current_study(self):
         self.notes_timer.stop()
+        self.select_mark_button.blockSignals(True)
+        self.select_mark_button.setChecked(False)
+        self.select_mark_button.setText("Drag on EEG to mark")
+        self.select_mark_button.blockSignals(False)
+        self.eeg_plot.set_selection_enabled(False)
         self.stop_spectrogram()
         self.hypno_overlay.clear()
         self.spec_colorbar.hide()
@@ -806,6 +926,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recording = self.study = self.frames = None
         self.models = {}
         self.position = 0.0
+        self.display_channels = []
+        self.mark_channel.clear()
+        self.mark_channel.addItem("Auto from trace row", "")
+        self.mark_channel.addItem("All channels", "All")
         self.notes.blockSignals(True)
         self.notes.clear()
         self.notes.blockSignals(False)
@@ -837,6 +961,7 @@ class MainWindow(QtWidgets.QMainWindow):
             card.setText("Not available")
         self.time_input.setValue(0)
         self.eeg_hint.setText("Choose a recording to display EEG.")
+        self.manual_feedback_label.setText("No manually accepted SW marks yet.")
 
     def remove_dataset(self):
         if not self.study or self.process:
@@ -892,6 +1017,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not current or self.process:
             return
         self.save_notes()
+        self.select_mark_button.setChecked(False)
         try:
             if self.recording:
                 self.recording.close()
@@ -899,7 +1025,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.frames = self.store.load_frames(self.study)
             self.recording = Recording(self.study)
             self.title.setText(self.study.name)
-            self.subtitle.setText(f"{clock(self.study.duration)} · {self.study.sfreq:g} Hz · {len(self.study.channels)} channels · {self.study.first_timestamp or 'Acquisition time unknown'}")
+            self.subtitle.setText(f"{clock(self.study.duration)} ֲ· {self.study.sfreq:g} Hz ֲ· {len(self.study.channels)} channels ֲ· {self.study.first_timestamp or 'Acquisition time unknown'}")
             self.notes.blockSignals(True)
             self.notes.setPlainText(self.study.narrative)
             self.notes.blockSignals(False)
@@ -917,6 +1043,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.study_name.setText(study.name)
         self.reference.setText(study.reference)
         self.age.setValue(study.age if study.age is not None else -1)
+        detector = study.metadata.get("spike_detector") or {}
+        preset = detector.get("preset")
+        if preset not in DETECTOR_PRESETS:
+            analysis_detector = self.frames["analysis"].get("detector", {}) if self.frames is not None else {}
+            preset = preset_for_thresholds(analysis_detector.get("threshold_z", 6.0),
+                                           analysis_detector.get("min_abs_uv", 75.0))
+        self.spike_sensitivity.setCurrentIndex(max(0, self.spike_sensitivity.findData(preset)))
+        self.mark_channel.clear()
+        self.mark_channel.addItem("Auto from trace row", "")
+        self.mark_channel.addItem("All channels", "All")
+        for channel in study.picks:
+            electrode = study.mapping.get(channel, channel)
+            self.mark_channel.addItem(channel if electrode == channel else f"{channel} = {electrode}", channel)
+        self.mark_channel.setEnabled(self.mark_kind.currentData() == "spikes")
         for combo, selection in [(self.eeg_channel,study.eeg_channel),(self.eog_channel,study.eog_channel),(self.emg_channel,study.emg_channel)]:
             combo.clear()
             combo.addItem("", "")
@@ -986,7 +1126,17 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.study.excluded.append(ch)
             if self.channels.item(index,4).checkState() == Qt.CheckState.Checked:
                 self.study.detection_channels.append(ch)
+        selected_detector = detector_config(self.spike_sensitivity.currentData())
+        previous_analysis_detector = self.frames["analysis"].get("detector", {}) if self.frames is not None else {}
+        try:
+            detector_changed = bool(self.study.active_run) and (
+                float(previous_analysis_detector.get("threshold_z", -1)) != selected_detector["threshold_z"]
+                or float(previous_analysis_detector.get("min_abs_uv", -1)) != selected_detector["min_abs_uv"])
+        except (TypeError, ValueError):
+            detector_changed = bool(self.study.active_run)
+        self.study.metadata["spike_detector"] = selected_detector
         changed = any(before[key] != asdict(self.study)[key] for key in ["mapping","roles","excluded","detection_channels","eeg_channel","eog_channel","emg_channel","age","reference"])
+        changed = changed or detector_changed
         self.study.settings_changed = self.study.settings_changed or (changed and bool(self.study.active_run))
         self.store.save(self.study)
         self.populate_channels()
@@ -1023,13 +1173,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.study or self.frames is None:
             return
         self.metrics = summarize(self.study,self.frames)
+        self.refresh_manual_feedback()
         m = self.metrics
         stale = self.study.settings_changed
-        self.notice.setText("ELECTRODE SETTINGS CHANGED · Reanalysis is required before interpreting or exporting these results." if stale else "PRELIMINARY PERSONAL REVIEW · Automatic stages and event flags require expert review.")
+        self.notice.setText("ANALYSIS SETTINGS CHANGED ֲ· Reanalysis is required before interpreting or exporting these results." if stale else "PRELIMINARY PERSONAL REVIEW ֲ· Automatic stages and event flags require expert review.")
         values = {"sleep":clock(m["sleep_seconds"]),"nrem":clock(m["nrem_sleep_seconds"]),"swi":pct(m["swi"]["percent"]),"reviewed":pct(m["reviewed_swi"]["percent"])}
         for key,value in values.items():
             self.cards[key].setText("Reanalysis needed" if stale else value)
-        self.coverage_label.setText(f"Eligible N2/N3: {clock(m['swi']['eligible_seconds'])} · positive bins: {m['swi']['positive_seconds']} · reviewed N2/N3: {clock(m['reviewed_swi']['eligible_seconds'])} · unscored/excluded: {clock(m['unscored_seconds'])}")
+        self.coverage_label.setText(f"Eligible N2/N3: {clock(m['swi']['eligible_seconds'])} ֲ· positive bins: {m['swi']['positive_seconds']} ֲ· reviewed N2/N3: {clock(m['reviewed_swi']['eligible_seconds'])} ֲ· unscored/excluded: {clock(m['unscored_seconds'])}")
         self.refresh_hypnogram()
         self.swi_plot.clear()
         segments = [s for s in m["segments"] if s["percent"] is not None]
@@ -1040,6 +1191,26 @@ class MainWindow(QtWidgets.QMainWindow):
         count = len(m["seizures"])
         self.seizure_label.setText((f"{count} possible seizure event(s) remain for review. " if count else "No candidates detected in analyzed intervals. ") + analysis.get("seizure_message","") if status == "completed" else "Seizure screening unavailable / not run. " + analysis.get("seizure_message",""))
         self.draw_scalp(m["channels"])
+
+    def refresh_manual_feedback(self):
+        if self.frames is None:
+            self.manual_feedback_label.setText("No manually accepted SW marks yet.")
+            return
+        spikes = self.frames["spikes"]
+        manual = spikes[(spikes.origin == "manual") & (spikes.status == "accepted")] if not spikes.empty else spikes
+        automatic = spikes[spikes.origin == "automatic"] if not spikes.empty else spikes
+        if manual.empty:
+            self.manual_feedback_label.setText("No manually accepted SW marks yet.")
+            return
+        unmatched = 0
+        for event in manual.to_dict("records"):
+            same_channel = automatic.channel.isin([event["channel"], "All"]) | (event["channel"] == "All")
+            overlaps = ((automatic.start_sec < float(event["end_sec"]))
+                        & (automatic.end_sec > float(event["start_sec"])) & same_channel)
+            if not overlaps.any():
+                unmatched += 1
+        self.manual_feedback_label.setText(
+            f"Accepted manual SW marks: {len(manual)} ֲ· no overlapping automatic candidate in the same channel/time: {unmatched}")
 
     def draw_scalp(self,channels):
         self.scalp_plot.clear()
@@ -1073,10 +1244,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.time_input.setValue(self.position)
             self.time_input.blockSignals(False)
             picks = self.study.picks or [ch for ch in self.study.channels if ch not in self.study.excluded][:12]
+            self.display_channels = list(picks)
             times,values,omitted = display_window(self.recording,picks,self.position,end,self.display_filters)
             self.filter_message.setStyleSheet("")
             self.filter_message.setText(self.display_filters.summary() + " | Display only; analysis and exports use source signals.")
-            self.eeg_hint.setText("Spike candidates: amber | possible seizures: red | excluded intervals: gray" +
+            self.eeg_hint.setText("Automatic SW candidates: amber | manually marked SW: teal | possible seizures: red | excluded intervals: gray" +
                                   (" | Very short signal segments omitted from the filtered display." if omitted else ""))
             spacing = self.spacing.currentData()
             self.eeg_plot.clear()
@@ -1088,12 +1260,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self.eeg_plot.getAxis("left").setTicks([[(i*spacing,self.study.mapping.get(ch,ch)) for i,ch in enumerate(picks)]])
             self.eeg_plot.setXRange(self.position,end,padding=0)
             self.eeg_plot.setYRange(-spacing,len(picks)*spacing,padding=.01)
-            for key,color in [("spikes",(239,177,68,55)),("seizures",(211,78,89,65))]:
+            overlays = [("spikes","automatic",(239,177,68,45)),
+                        ("spikes","manual",(22,160,145,75)),
+                        ("seizures",None,(211,78,89,65))]
+            for key,origin,color in overlays:
                 events = self.frames[key]
                 if events.empty:
                     continue
                 selected = events[(events.start_sec < end)&(events.end_sec > self.position)&(events.status != "rejected")]
-                # Union overlapping event intervals keeps dense SWI recordings responsive.
+                if origin is not None:
+                    selected = selected[selected.origin == origin]
+                # Union overlapping event intervals keeps dense recordings responsive.
                 from .pipeline import merge_intervals
                 for span in merge_intervals(selected.to_dict("records")):
                     self.eeg_plot.addItem(pg.LinearRegionItem([span["start_sec"],span["end_sec"]],movable=False,brush=color,pen=None))
@@ -1142,13 +1319,56 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as exc:
             self.error(str(exc))
 
+    def toggle_mark_selection(self, enabled):
+        can_mark = bool(self.study and self.study.active_run and not self.process)
+        if enabled and not can_mark:
+            self.select_mark_button.setChecked(False)
+            return
+        self.eeg_plot.set_selection_enabled(enabled)
+        self.select_mark_button.setText("Cancel marking" if enabled else "Drag on EEG to mark")
+        self.mark_channel.setEnabled(self.mark_kind.currentData() == "spikes")
+        if enabled:
+            label = "spike-wave" if self.mark_kind.currentData() == "spikes" else "possible seizure"
+            self.eeg_hint.setText(f"Drag horizontally across the {label} on the EEG trace; SW channel is selected from the trace row.")
+            self.status.setText("Drag across the event on the EEG trace. Press Cancel marking to stop.")
+        elif self.study and self.recording:
+            self.show_eeg(self.position)
+
+    def update_mark_controls(self, _index=None):
+        self.mark_channel.setEnabled(self.mark_kind.currentData() == "spikes")
+        if self.select_mark_button.isChecked():
+            self.toggle_mark_selection(True)
+
+    def mark_selected_window(self, start, end, y_position):
+        if not self.study or not self.study.active_run or self.process:
+            return
+        key = self.mark_kind.currentData()
+        if key == "spikes":
+            channel = self.mark_channel.currentData()
+            if not channel:
+                spacing = float(self.spacing.currentData())
+                channel_index = int(np.argmin([abs(y_position - index * spacing) for index in range(len(self.display_channels))]))
+                channel = self.display_channels[channel_index]
+        else:
+            channel = "All"
+        self.select_mark_button.setChecked(False)
+        self.append_manual_event(key, start, end, channel)
+
     def add_event(self,key):
         if not self.study or not self.study.active_run or self.process:
             return
         dialog = IntervalDialog(self.study,self.position,self.position+1,"Add spike interval" if key == "spikes" else "Mark possible seizure",True,self)
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
-        row = {"id":uuid.uuid4().hex,"start_sec":dialog.start.value(),"end_sec":dialog.end.value(),"channel":dialog.channel.currentText(),"status":"accepted","origin":"manual"}
+        self.append_manual_event(key,dialog.start.value(),dialog.end.value(),dialog.channel.currentText())
+
+    def append_manual_event(self,key,start,end,channel):
+        start = max(0.0,float(start))
+        end = min(float(self.study.duration),float(end))
+        if end <= start:
+            self.status.setText("The selected interval is outside the recording or too short.")
+            return
+        row = {"id":uuid.uuid4().hex,"start_sec":start,"end_sec":end,"channel":channel,"status":"accepted","origin":"manual"}
         if key == "spikes":
             row.update(peak_sec=(row["start_sec"]+row["end_sec"])/2,amplitude_uv=np.nan,robust_z=np.nan)
         else:
@@ -1263,6 +1483,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_job(self,action,**values):
         if self.process:
             return
+        self.select_mark_button.setChecked(False)
         directory = self.store.root/"jobs"/uuid.uuid4().hex
         request = directory/"request.json"
         write_json(request,{"workspace":str(self.store.workspace),"action":action,**values})
@@ -1285,7 +1506,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress.show()
         self.progress.setValue(0)
         self.cancel_button.show()
-        self.status.setText(f"Starting {action}…")
+        self.status.setText(f"Starting {action}ג€¦")
         self.update_buttons()
         self.process.start()
         self.job_poll_timer.start()
@@ -1387,6 +1608,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setEnabled(not busy)
         self.analyze_button.setEnabled(bool(self.study) and not busy)
         self.export_button.setEnabled(bool(self.study and self.study.active_run and not self.study.settings_changed) and not busy)
+        self.select_mark_button.setEnabled(bool(self.study and self.study.active_run) and not busy)
 
     def error(self,message):
         self.status.setText(message)
@@ -1513,3 +1735,4 @@ def smoke(workspace):
         import traceback
         write_json(output/"smoke.json",{"ok":False,"error":str(exc),"traceback":traceback.format_exc()})
         return 1
+
