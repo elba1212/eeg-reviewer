@@ -1,9 +1,12 @@
-"""Displayable sensitivity presets for the first-pass SW peak detector."""
+"""Sensitivity presets for the narrow-peak SW candidate screening rule."""
+
+MIN_PEAK_WIDTH_MS = 20.0
+MAX_PEAK_WIDTH_MS = 70.0
 
 DETECTOR_PRESETS = {
-    "conservative": {"label": "Conservative (6 z, 75 ֲµV)", "threshold_z": 6.0, "min_abs_uv": 75.0},
-    "balanced": {"label": "Balanced (4.5 z, 50 ֲµV)", "threshold_z": 4.5, "min_abs_uv": 50.0},
-    "sensitive": {"label": "Sensitive (3.5 z, 30 ֲµV)", "threshold_z": 3.5, "min_abs_uv": 30.0},
+    "conservative": {"label": "Conservative (6 z, 75 µV)", "threshold_z": 6.0, "min_abs_uv": 75.0, "min_peak_width_ms": MIN_PEAK_WIDTH_MS, "max_peak_width_ms": MAX_PEAK_WIDTH_MS},
+    "balanced": {"label": "Balanced (4.5 z, 50 µV)", "threshold_z": 4.5, "min_abs_uv": 50.0, "min_peak_width_ms": MIN_PEAK_WIDTH_MS, "max_peak_width_ms": MAX_PEAK_WIDTH_MS},
+    "sensitive": {"label": "Sensitive (3.5 z, 30 µV)", "threshold_z": 3.5, "min_abs_uv": 30.0, "min_peak_width_ms": MIN_PEAK_WIDTH_MS, "max_peak_width_ms": MAX_PEAK_WIDTH_MS},
 }
 
 
@@ -22,4 +25,3 @@ def preset_for_thresholds(threshold_z, min_abs_uv):
     except (TypeError, ValueError):
         pass
     return "conservative"
-
