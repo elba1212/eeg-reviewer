@@ -242,14 +242,20 @@ class Store:
         import pandas as pd
         columns = {
             "hypnogram": ["start_sec", "end_sec", "stage", "original_stage", "confidence"],
-            "spikes": ["id", "channel", "start_sec", "end_sec", "peak_sec", "amplitude_uv", "robust_z", "status", "origin"],
+            "spikes": ["id", "channel", "start_sec", "end_sec", "peak_sec", "amplitude_uv", "robust_z", "status", "origin", "pattern_type"],
             "seizures": ["id", "channel", "start_sec", "end_sec", "score", "status", "origin"],
         }
         directory = self.directory(study) / "runs" / study.active_run
         frames = {}
         for name, fields in columns.items():
             path = directory / f"{name}.csv"
-            frames[name] = pd.read_csv(path, keep_default_na=False) if study.active_run and path.exists() else pd.DataFrame(columns=fields)
+            frame = pd.read_csv(path, keep_default_na=False) if study.active_run and path.exists() else pd.DataFrame(columns=fields)
+            if name == "spikes":
+                if "pattern_type" not in frame:
+                    frame["pattern_type"] = "individual"
+                else:
+                    frame["pattern_type"] = frame["pattern_type"].replace("", "individual")
+            frames[name] = frame
         path = directory / "analysis.json"
         frames["analysis"] = json.loads(path.read_text(encoding="utf-8")) if study.active_run and path.exists() else {"seizure_status": "not_run", "seizure_message": "Seizure screening has not been run.", "coverage": []}
         return frames
