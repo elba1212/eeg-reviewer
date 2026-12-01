@@ -260,10 +260,12 @@ def normalize_events(frame, kind):
     import pandas as pd
     frame = frame.copy()
     fields = ["id", "channel", "start_sec", "end_sec", "status", "origin"]
-    fields += ["peak_sec", "amplitude_uv", "robust_z"] if kind == "spike" else ["score"]
+    fields += ["peak_sec", "amplitude_uv", "robust_z", "pattern_type"] if kind == "spike" else ["score"]
     for col in fields:
         if col not in frame:
             frame[col] = pd.Series(index=frame.index, dtype="object")
+    if kind == "spike":
+        frame["pattern_type"] = frame["pattern_type"].fillna("individual").replace("", "individual")
     frame["id"] = [uuid.uuid4().hex for _ in range(len(frame))]
     frame["status"] = "unreviewed"
     frame["origin"] = "automatic"
