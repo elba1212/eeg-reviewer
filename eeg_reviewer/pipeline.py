@@ -93,7 +93,9 @@ def run_analysis(store, study, progress=lambda *args: None, run_seizures=True):
                 events = detect_spike_wave_candidates(
                     raw, picks=study.picks,
                     threshold_z=detector["threshold_z"],
-                    min_abs_uv=detector["min_abs_uv"])
+                    min_abs_uv=detector["min_abs_uv"],
+                    min_peak_width_ms=detector["min_peak_width_ms"],
+                    max_peak_width_ms=detector["max_peak_width_ms"])
                 events[["start_sec", "end_sec", "peak_sec"]] += span["start_sec"]
                 events = events[(events.peak_sec >= start) & (events.peak_sec < end)]
                 events["start_sec"] = events.start_sec.clip(lower=span["start_sec"])
@@ -129,4 +131,3 @@ def merge_intervals(spans):
         else:
             result.append({"start_sec": a, "end_sec": b})
     return result
-
