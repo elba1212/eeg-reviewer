@@ -30,7 +30,7 @@ For SWI, an individual event contributes the one-second bin containing its detec
 
 The EEG review page also shows how many accepted manual SW marks do not overlap an automatic candidate on that channel. This helps compare visual review with the detector; it is not a validated sensitivity estimate.
 
-In **Electrodes & setup**, choose Conservative, Balanced, or Sensitive SW candidate detection, save the settings, and rerun analysis. More sensitive cutoffs find smaller peaks but add more false candidates. The detector uses 1–40 Hz filtered sharp-peak amplitude thresholds; it does not classify spike-wave morphology, so visually reviewed manual marks remain useful.
+In **Electrodes & setup**, choose Conservative, Balanced, or Sensitive SW candidate detection, save the settings, and rerun analysis. Automatic candidates must pass the selected amplitude cutoffs and have a 20–70 ms half-prominence peak width after 1–40 Hz filtering. The narrow-width screen is intended to reduce broad slow-wave and K-complex-like marks; it is only a screening proxy, may still pass some sleep transients, and can miss wider epileptiform sharp waves. It is not an EEG morphology classifier, so review candidates and add missed events manually.
 
 ## Optional Windows app build
 
