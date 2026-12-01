@@ -136,6 +136,16 @@ def report_html(study, frames, include_charts=True):
     maximum = channels[0] if channels and channels[0]["percent"] is not None else None
     distribution = f"Candidate SWI is maximal at {escape(maximum['electrode'])} ({escape(maximum['region'])}), {pct(maximum['percent'])}." if maximum else "Electrode distribution is unavailable."
     age = "Not supplied" if study.age is None else str(study.age)
+    detector = analysis.get("detector", {}) or {}
+    if "min_peak_width_ms" in detector and "max_peak_width_ms" in detector:
+        spike_detector_note = (
+            f"Automatic SW candidates were screened using 1-40 Hz filtering and a "
+            f"{detector['min_peak_width_ms']:g}-{detector['max_peak_width_ms']:g} ms half-prominence peak-width range. "
+            "This is a narrow-peak screening proxy, not a morphology classifier; broad slow waves are filtered, "
+            "but visual review is still required and wider epileptiform sharp waves may be missed."
+        )
+    else:
+        spike_detector_note = "This saved analysis predates the narrow-peak filter; rerun analysis to apply the current candidate rule."
     stale = "<p class='notice'>Channel settings changed after this analysis. Reanalysis is required; values below describe the saved run.</p>" if study.settings_changed else ""
     content = f"""<!doctype html><html><head><meta charset="utf-8"><title>EEG sleep and epileptic activity draft report</title>
     <style>body{{font-family:Segoe UI,Arial,sans-serif;color:#20364a;max-width:1000px;margin:32px auto;font-size:11pt}} h1{{font-size:24pt}} h2{{color:#147d75;margin-top:28px}} table{{border-collapse:collapse;width:100%;font-size:9pt;margin:12px 0}}td,th{{border:1px solid #dce3e8;padding:7px;text-align:left}}th{{background:#eef5f5}}img{{max-width:100%;height:auto}}.notice{{padding:14px;background:#fff1d8}}.muted{{color:#5d6b77}} .metric{{font-size:16pt}}</style></head><body>
@@ -143,6 +153,7 @@ def report_html(study, frames, include_charts=True):
     <p class="notice">Personal review draft. Automatic stages and event flags require expert review. Accepted annotations record a user's review decision and do not establish a clinical diagnosis.</p>{stale}
     <h2>Recording and methods</h2><p>Study: {escape(study.name)}<br>Acquisition start: {escape(study.first_timestamp or 'Unknown')}<br>Age at recording: {escape(age)} years<br>Duration: {clock(study.duration)} · Sample rate: {study.sfreq:g} Hz<br>Reference: {escape(study.reference)}<br>Staging EEG: {escape(study.eeg_channel)} ({escape(study.mapping.get(study.eeg_channel,''))})<br>EOG: {escape(study.eog_channel or 'Not used')} · EMG: {escape(study.emg_channel or 'Not used')}<br>Excluded channels: {escape(', '.join(study.excluded) or 'None')}</p>
     <p>Spike-analysis electrodes: {escape(', '.join(study.mapping.get(ch,ch) for ch in study.picks))}. Valid staged and spike-analyzed time: {clock(metrics['valid_seconds'])}. Unscored or excluded time: {clock(metrics['unscored_seconds'])}. Sleep-stage estimates are provisional. REM and NREM summaries are not diagnostic.</p>
+    <p>{escape(spike_detector_note)}</p>
     <h2>Sleep architecture</h2><p>Total scored sleep: {clock(metrics['sleep_seconds'])}. NREM (N1 + N2 + N3): {clock(metrics['nrem_sleep_seconds'])}.</p>{table(stage_table)}
     <h2>Spike-wave index</h2><p class="metric">Working N2/N3 SWI estimate: {pct(sw['percent'])}</p><p>{sw['positive_seconds']} positive one-second bins / {sw['eligible_seconds']} eligible N2/N3 one-second bins. N1, REM, Wake, unknown stages, gaps, artifacts and unanalyzed time are excluded. Individual events contribute the second containing their detected peak (manual mark midpoint); marked rhythmic trains contribute every second overlapped by their interval. Simultaneous electrode detections count once. Rejected events are excluded; unreviewed candidates remain in this estimate.</p>
     <p>Reviewed SWI: {pct(reviewed['percent'])} ({reviewed['positive_seconds']} / {reviewed['eligible_seconds']} seconds explicitly reviewed, excluding unresolved candidates). This reviewed interval score is not a whole-recording score unless coverage is complete.</p>
