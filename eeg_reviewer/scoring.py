@@ -26,6 +26,31 @@ def valid_events(study, frame, accepted_only=False):
     return frame.loc[active & channels]
 
 
+def spike_mask(events, length):
+    """Mark one peak bin per individual discharge and occupied bins for trains."""
+    mask = np.zeros(length, dtype=bool)
+    if events.empty:
+        return mask
+    patterns = (events["pattern_type"].fillna("individual").replace("", "individual")
+                if "pattern_type" in events else pd.Series("individual", index=events.index))
+    trains = events.loc[patterns == "rhythmic_train"]
+    if not trains.empty:
+        mask |= interval_mask(trains.to_dict("records"), length)
+    individuals = events.loc[patterns != "rhythmic_train"]
+    if individuals.empty:
+        return mask
+    starts = pd.to_numeric(individuals.get("start_sec"), errors="coerce").to_numpy(dtype=float)
+    ends = pd.to_numeric(individuals.get("end_sec"), errors="coerce").to_numpy(dtype=float)
+    fallback = (starts + ends) / 2
+    peaks = (pd.to_numeric(individuals["peak_sec"], errors="coerce").to_numpy(dtype=float)
+             if "peak_sec" in individuals else np.full(len(individuals), np.nan))
+    times = np.where(np.isfinite(peaks), peaks, fallback)
+    valid = np.isfinite(times) & (times >= 0) & (times < length)
+    bins = np.floor(times[valid]).astype(np.int64)
+    mask[bins] = True
+    return mask
+
+
 def build_bins(study, frames):
     length = int(np.floor(study.duration))
     stages = np.full(length, "UNKNOWN", dtype=object)
@@ -37,11 +62,11 @@ def build_bins(study, frames):
     valid &= interval_mask(coverage, length, fully_inside=True)
     valid &= ~interval_mask(study.bad_spans, length)
     spikes = valid_events(study, frames["spikes"])
-    occupied = interval_mask(spikes.to_dict("records"), length)
+    occupied = spike_mask(spikes, length)
     reviewed = interval_mask(study.reviewed_spans, length, fully_inside=True) & valid
     unresolved = spikes.loc[spikes["status"].isin(["unreviewed", "uncertain"])]
-    reviewed &= ~interval_mask(unresolved.to_dict("records"), length)
-    accepted = interval_mask(valid_events(study, frames["spikes"], accepted_only=True).to_dict("records"), length)
+    reviewed &= ~spike_mask(unresolved, length)
+    accepted = spike_mask(valid_events(study, frames["spikes"], accepted_only=True), length)
     return pd.DataFrame({"start_sec": np.arange(length), "stage": stages, "valid": valid,
                          "nrem": np.isin(stages, ["N2", "N3"]) & valid, "occupied": occupied,
                          "reviewed": reviewed, "accepted": accepted})
@@ -68,7 +93,7 @@ def summarize(study, frames):
     events = valid_events(study, frames["spikes"])
     for channel in study.picks:
         selected = events[events.channel.isin([channel, "All"])]
-        occupied = interval_mask(selected.to_dict("records"), len(bins))
+        occupied = spike_mask(selected, len(bins))
         values = fraction(occupied, bins.nrem)
         electrode = study.mapping.get(channel, channel)
         channels.append({"channel": channel, "electrode": electrode, "region": region(electrode), **values})
