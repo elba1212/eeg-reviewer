@@ -765,11 +765,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.spike_sensitivity.addItem(preset["label"], key)
         self.spike_sensitivity.setToolTip(
             "Lower cutoffs can find more lower-amplitude events, but also add false candidates. "
-            "This is a peak detector, not a spike-wave morphology classifier.")
+            "Automatic candidates also require a 20-70 ms half-prominence peak width. This narrows the screen but does not classify EEG morphology.")
         detector_settings.addRow("SW candidate sensitivity", self.spike_sensitivity)
         detector_help = QtWidgets.QLabel(
-            "The detector looks for sharp peaks after 1–40 Hz filtering. It can miss broad or lower-amplitude "
-            "spike-wave discharges; Sensitive mode will flag more events and artifacts. Save, then rerun analysis.")
+            "Automatic SW candidates must pass an amplitude threshold and have a 20-70 ms half-prominence peak width "
+            "after 1-40 Hz filtering. This reduces broad slow-wave and K-complex-like marks. It can miss true wider "
+            "sharp waves, and some sleep transients may still pass; review visually or add marks by hand. Save and rerun analysis.")
         detector_help.setWordWrap(True)
         detector_settings.addRow(detector_help)
         layout.addLayout(detector_settings)
@@ -1133,7 +1134,9 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             detector_changed = bool(self.study.active_run) and (
                 float(previous_analysis_detector.get("threshold_z", -1)) != selected_detector["threshold_z"]
-                or float(previous_analysis_detector.get("min_abs_uv", -1)) != selected_detector["min_abs_uv"])
+                or float(previous_analysis_detector.get("min_abs_uv", -1)) != selected_detector["min_abs_uv"]
+                or float(previous_analysis_detector.get("min_peak_width_ms", -1)) != selected_detector["min_peak_width_ms"]
+                or float(previous_analysis_detector.get("max_peak_width_ms", -1)) != selected_detector["max_peak_width_ms"])
         except (TypeError, ValueError):
             detector_changed = bool(self.study.active_run)
         self.study.metadata["spike_detector"] = selected_detector
