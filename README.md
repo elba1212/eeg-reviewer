@@ -24,11 +24,13 @@ The app can read EDF/EDF+, BDF, FIF, Micromed VWR, and supported XLTEK text expo
 
 ## Reviewing missed events
 
-In **EEG review**, choose **Spike-wave (SW)** or **Possible seizure**, then click **Drag on EEG to mark** and drag across the event in the scrolling trace. For SW, the channel is taken from the trace row by default; the channel menu lets you choose a channel or mark all channels. Manual marks are highlighted in teal and are kept when analysis is rerun.
+In **EEG review**, choose **Individual SW discharge**, **Rhythmic SW train**, or **Possible seizure**, then click **Drag on EEG to mark** and drag across the event in the scrolling trace. For SW, the channel is taken from the trace row by default; the channel menu lets you choose a channel or mark all channels. Manual marks are highlighted in teal and are kept when analysis is rerun. ACNS terminology uses at least six consecutive, consistently repeating cycles for a rhythmic spike-wave pattern; the app records the reviewer’s label but does not validate morphology.
+
+For SWI, an individual event contributes the one-second bin containing its detected peak (for hand marks, the selected interval midpoint). A marked rhythmic train contributes every one-second bin it overlaps. Multiple channels with activity in the same second count once in the overall SWI.
 
 The EEG review page also shows how many accepted manual SW marks do not overlap an automatic candidate on that channel. This helps compare visual review with the detector; it is not a validated sensitivity estimate.
 
-In **Electrodes & setup**, choose Conservative, Balanced, or Sensitive SW candidate detection, save the settings, and rerun analysis. More sensitive cutoffs find smaller peaks but add more false candidates. The detector uses 1ג€“40 Hz filtered sharp-peak amplitude thresholds; it does not classify spike-wave morphology, so visually reviewed manual marks remain useful.
+In **Electrodes & setup**, choose Conservative, Balanced, or Sensitive SW candidate detection, save the settings, and rerun analysis. More sensitive cutoffs find smaller peaks but add more false candidates. The detector uses 1–40 Hz filtered sharp-peak amplitude thresholds; it does not classify spike-wave morphology, so visually reviewed manual marks remain useful.
 
 ## Optional Windows app build
 
@@ -45,4 +47,3 @@ The optional seizure-screening model is not included in this repository. Event f
 ## Repository hygiene
 
 Recordings, model weights, virtual environments, build output, caches, workspaces, and reports are excluded by `.gitignore`. Check the staged files before every public commit.
-
